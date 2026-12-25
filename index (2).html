@@ -1,0 +1,248 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Multiverse AI Studio</title>
+<meta name="theme-color" content="#2b2350">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<style>
+:root{color-scheme:light dark;--bg:#eef0f7;--card:#fff;--ink:#1d1938;--brand:#2b2350;--tape:#ffc93c;--line:#c9cbe0;--bad:#b3261e}
+@media(prefers-color-scheme:dark){:root{--bg:#15122a;--card:#221d40;--ink:#f0efff;--line:#443d70;--bad:#ff8a80}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,sans-serif}
+header{background:var(--brand);color:#fff;padding:18px 16px;border-bottom:8px solid var(--tape)}
+h1{margin:0;font-size:1.35rem}main{max-width:640px;margin:auto;padding:16px}
+button,input,select,textarea{font:inherit;color:inherit;border-radius:8px;border:1px solid var(--line);background:var(--card);padding:11px;min-height:46px}
+input,select,textarea{width:100%;margin:4px 0 14px}textarea{min-height:200px}
+button{cursor:pointer;font-weight:600}.main{background:var(--tape);border-color:var(--tape);color:#1d1938}
+.del{color:var(--bad)}.row{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px}.row>*{flex:1}
+.p{display:block;width:100%;text-align:left;margin-bottom:10px;border-left:8px solid var(--tape)}
+#art{display:block;width:100%;max-height:38vh;background:#bfe3ff;border-radius:12px;position:sticky;top:6px;margin-bottom:12px}
+.sw{width:46px;flex:none!important;padding:0}.sw[aria-pressed=true],.op[aria-pressed=true]{outline:3px solid var(--tape);border-color:var(--ink)}
+small{display:block;font-weight:400;opacity:.75}[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<header><h1>Multiverse AI Studio</h1></header>
+<main>
+<section id="login" hidden>
+  <label>E-mail<input id="email" type="email" autocomplete="username"></label>
+  <label>Senha<input id="pass" type="password" autocomplete="current-password"></label>
+  <div class="row"><button class="main" id="enter">Entrar</button></div>
+</section>
+<section id="home" hidden>
+  <div class="row"><button class="main" id="new">Criar projeto</button></div>
+  <h2>Meus projetos</h2>
+  <div id="list"></div>
+  <h2>Elenco</h2>
+  <div class="row"><button class="main" id="newc">Criar personagem</button></div>
+  <div id="cast"></div>
+  <div class="row"><button id="exp">Exportar backup</button><button id="imp">Importar backup</button></div>
+  <div class="row"><button id="install" hidden>Instalar no celular</button></div>
+  <input type="file" id="file" accept=".json,application/json" hidden>
+  <div class="row"><button id="out">Sair</button></div>
+</section>
+<section id="edit" hidden>
+  <div class="row"><button id="back">Voltar</button></div>
+  <label>Nome<input id="name" maxlength="80"></label>
+  <label>Formato<select id="type"><option>Desenho animado</option><option>Novelinha</option><option>Documentário</option><option>Curiosidades</option><option>Educativo</option><option>Outro</option></select></label>
+  <label>Ideia e anotações<textarea id="notes"></textarea></label>
+  <div class="row"><button class="main" id="gen">Gerar roteiro com IA</button></div>
+  <small id="gstatus" role="status"></small>
+  <label>Roteiro<textarea id="script" style="min-height:320px"></textarea></label>
+  <small id="status" role="status"></small>
+  <div class="row"><button id="dup">Duplicar</button><button id="del" class="del">Excluir</button></div>
+</section>
+<section id="char" hidden>
+  <div class="row"><button id="cback">Voltar</button></div>
+  <svg id="art" viewBox="0 0 200 260" role="img" aria-label="Prévia do personagem"></svg>
+  <label>Nome<input id="cname" maxlength="60"></label>
+  <div id="opts"></div>
+  <label>Personalidade<textarea id="cbio" style="min-height:100px"></textarea></label>
+  <small id="cstatus" role="status"></small>
+  <div class="row"><button id="cdup">Duplicar</button><button id="cdel" class="del">Excluir</button></div>
+</section>
+<p id="msg" role="alert"></p>
+</main>
+<script src="config.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+let cur=null,timer,armed=false,prompt_,queue=Promise.resolve(),dirty=false;
+let ses=null;try{ses=JSON.parse(localStorage.getItem('sessao'))}catch{}
+const say=t=>$('msg').textContent=t;
+const pick=p=>({id:p.id,name:String(p.name),type:p.type||'Outro',notes:p.notes||'',updated:p.updated||Date.now()});
+const make=d=>pick({name:'Novo projeto',type:'Desenho animado',notes:'',...d,id:crypto.randomUUID(),updated:Date.now()});
+const show=id=>['login','home','edit','char'].forEach(s=>$(s).hidden=s!==id);
+function keep(s){ses=s&&{a:s.access_token,r:s.refresh_token,exp:Date.now()+s.expires_in*1000};
+  try{ses?localStorage.setItem('sessao',JSON.stringify(ses)):localStorage.removeItem('sessao')}catch{}}
+async function auth(grant,body){
+  const r=await fetch(`${SUPABASE_URL}/auth/v1/token?grant_type=${grant}`,{method:'POST',headers:{apikey:SUPABASE_KEY,'Content-Type':'application/json'},body:JSON.stringify(body)});
+  if(!r.ok){if(r.status<500&&r.status!==429){keep(null);show('login')}throw Error(r.status)}
+  keep(await r.json());
+}
+async function api(query,opt={}){
+  if(ses&&Date.now()>ses.exp-60000)await auth('refresh_token',{refresh_token:ses.r});
+  if(!ses){show('login');throw Error('sem login')}
+  const r=await fetch(`${SUPABASE_URL}/rest/v1/projects${query}`,{...opt,headers:{apikey:SUPABASE_KEY,Authorization:'Bearer '+ses.a,'Content-Type':'application/json',...opt.headers}});
+  if(!r.ok)throw Error(r.status);
+  return opt.method?null:r.json();
+}
+const put=(items,extra={})=>api('?on_conflict=id',{method:'POST',headers:{Prefer:'resolution=merge-duplicates,return=minimal'},body:JSON.stringify(items.map(pick)),...extra});
+const all=()=>api('?select=id,name,type,notes,updated&order=updated.desc');
+const fail=()=>say('Sem acesso à nuvem. Confira a internet e se o projeto no Supabase está ativo.');
+
+async function home(){
+  cur=null;show('home');$('list').textContent='Carregando…';
+  let items;try{items=await all();say('')}catch{$('list').textContent='';return fail()}
+  const card=(p,sub_,fn)=>{const b=document.createElement('button'),s=document.createElement('small');
+    b.className='p';b.textContent=p.name||'Sem nome';s.textContent=sub_;b.append(s);b.onclick=()=>fn(p);return b};
+  const projs=items.filter(p=>p.type!=='Personagem'),chars=items.filter(p=>p.type==='Personagem');
+  $('list').replaceChildren(...projs.map(p=>card(p,p.type+', editado em '+new Date(p.updated).toLocaleString('pt-BR'),open_)));
+  if(!projs.length)$('list').textContent='Nenhum projeto ainda. Toque em “Criar projeto”.';
+  $('cast').replaceChildren(...chars.map(p=>card(p,look(p).expr+', '+look(p).hair.toLowerCase(),openChar)));
+  if(!chars.length)$('cast').textContent='Nenhum personagem ainda.';
+}
+// o roteiro fica em "notes", depois desta marca
+const MARK='\n\n=== ROTEIRO ===\n';
+const split=n=>{const i=n.indexOf(MARK);return i<0?[n,'']:[n.slice(0,i),n.slice(i+MARK.length)]};
+const read=p=>{p.name=$('name').value;p.type=$('type').value;p.notes=$('notes').value+($('script').value?MARK+$('script').value:'')};
+let garmed=false;const GEN='Gerar roteiro com IA';
+function open_(p){
+  cur=p;armed=false;$('del').textContent='Excluir';say('');
+  $('name').value=p.name;$('type').value=p.type;[$('notes').value,$('script').value]=split(p.notes);
+  garmed=false;$('gstatus').textContent='';if(!$('gen').disabled)$('gen').textContent=GEN;
+  $('status').textContent='Salvo na nuvem';dirty=false;show('edit');
+}
+function save(){
+  clearTimeout(timer);if(!cur||!dirty)return queue.then(()=>!dirty);
+  const p=cur;read(p);
+  p.updated=Date.now();dirty=false;const snap=pick(p);
+  return queue=queue.then(async()=>{
+    try{await put([snap],{keepalive:document.hidden});if(!dirty)$('status').textContent='Salvo na nuvem';return true}
+    catch{dirty=true;$('status').textContent='NÃO salvo. Confira a internet e não feche o app.';return false}
+  });
+}
+$('edit').oninput=()=>{dirty=true;$('status').textContent='Salvando…';clearTimeout(timer);timer=setTimeout(save,800)};
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&cur)save()});
+addEventListener('online',()=>{if(cur)save()});
+const create=async d=>{const p=make(d);try{await put([p]);open_(p);return true}catch{fail()}};
+$('new').onclick=()=>create();
+$('back').onclick=async()=>{if(await save())home()};
+$('dup').onclick=async()=>{if(await save()&&await create({...cur,name:cur.name+' (cópia)'}))say('Você está editando a cópia.')};
+$('del').onclick=async()=>{
+  if(!armed){armed=true;$('del').textContent='Toque de novo para excluir';return}
+  clearTimeout(timer);dirty=false;await queue;
+  try{await api('?id=eq.'+cur.id,{method:'DELETE'});home()}catch{fail()}
+};
+$('gen').onclick=async()=>{
+  const p=cur,note=t=>{if(cur===p)$('gstatus').textContent=t},ideia=$('notes').value.trim();
+  if(!ideia)return note('Escreva a ideia primeiro, no campo acima.');
+  if($('script').value.trim()&&!garmed){garmed=true;$('gen').textContent='Toque de novo para trocar o roteiro';return}
+  garmed=false;$('gen').disabled=true;$('gen').textContent='Escrevendo…';note('Pode levar alguns segundos.');
+  try{
+    const personagens=(await all()).filter(x=>x.type==='Personagem').map(x=>x.name+' ('+(look(x).bio||'sem descrição')+')').join('; ');
+    const r=await fetch(`${SUPABASE_URL}/functions/v1/roteiro`,{method:'POST',headers:{apikey:SUPABASE_KEY,Authorization:'Bearer '+ses.a,'Content-Type':'application/json'},body:JSON.stringify({ideia,formato:$('type').value,personagens})});
+    const j=await r.json().catch(()=>({}));
+    if(!r.ok||!j.roteiro)throw Error(j.erro||'A IA não respondeu (código '+r.status+').');
+    if(cur===p){$('script').value=j.roteiro;dirty=true;note(await save()?'Roteiro pronto e salvo.':'Roteiro pronto, mas NÃO salvo. Confira a internet.')}
+  }catch(e){note(e instanceof TypeError?'Sem conexão com a IA. Confira a internet.':e.message)}
+  $('gen').disabled=false;$('gen').textContent=GEN;
+};
+$('enter').onclick=async()=>{
+  try{await auth('password',{email:$('email').value.trim(),password:$('pass').value});$('pass').value='';say('');cur?show('edit'):ch?show('char'):home()}
+  catch{say('Não entrou. Confira e-mail, senha e o arquivo config.js.')}
+};
+$('out').onclick=()=>{keep(null);say('');show('login')};
+$('exp').onclick=async()=>{
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob([JSON.stringify(await all())],{type:'application/json'}));
+  a.download='multiverse-backup.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),10000);
+};
+$('imp').onclick=()=>$('file').click();
+$('file').onchange=async e=>{
+  try{
+    const data=JSON.parse(await e.target.files[0].text());
+    if(!Array.isArray(data)||!data.every(p=>p&&typeof p.id==='string'&&typeof p.name==='string'))throw 0;
+    const have=new Set((await all()).map(p=>p.id));
+    const add=data.filter(p=>!have.has(p.id));
+    if(add.length)await put(add);await home();say(`${add.length} projeto(s) importado(s).`);
+  }catch{say('Não importou. Confira o arquivo e a internet.')}
+  e.target.value='';
+};
+addEventListener('beforeinstallprompt',e=>{e.preventDefault();prompt_=e;$('install').hidden=false});
+$('install').onclick=()=>{prompt_.prompt();$('install').hidden=true};
+// personagens: guardados na mesma tabela, com a aparência em "notes"
+let ch=null,look_,ct,cdirty=false,carmed=false;
+const OPT={skin:['Pele',['#ffe0c2','#e8b48a','#b97a50','#7a4a2e','#9ad17f']],
+ hair:['Cabelo',['Curto','Comprido','Cacheado','Moicano','Careca']],
+ hc:['Cor do cabelo',['#2a1a12','#8a4b20','#f2c14e','#d9432f','#2f7fe0','#8e4ec6']],
+ shirt:['Roupa',['#e5484d','#2f7fe0','#30a46c','#ffc93c','#8e4ec6','#333a48']],
+ expr:['Expressão',['Feliz','Triste','Bravo','Surpreso','Neutro']],
+ pose:['Pose',['Parado','Acenando','Comemorando']],
+ acc:['Acessório',['Nenhum','Óculos','Boné','Laço']]};
+const base=()=>Object.fromEntries(Object.entries(OPT).map(([k,v])=>[k,v[1][0]]));
+function look(p){let d={};try{d=JSON.parse(p.notes)}catch{}return{bio:'',...base(),...d}}
+function draw(o){
+  const L='stroke="#1d1938" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"';
+  const path=(d,f='none')=>`<path d="${d}" fill="${f}" ${L}/>`;
+  const dot=(x,y,r,f)=>`<circle cx="${x}" cy="${y}" r="${r}" fill="${f}" ${L}/>`;
+  const limb=(d,c,w)=>`<path d="${d}" fill="none" stroke="#1d1938" stroke-width="${w+6}" stroke-linecap="round"/><path d="${d}" fill="none" stroke="${c}" stroke-width="${w}" stroke-linecap="round"/>`;
+  const up=(x,s)=>`M${x} 160 L${x+32*s} 125`,down=(x,s)=>`M${x} 160 L${x+22*s} 200`;
+  let s=o.hair==='Comprido'?path('M48 80 Q45 20 100 22 Q155 20 152 80 L160 160 L40 160 Z',o.hc):'';
+  s+=limb('M85 205 L82 242','#3b4a6b',17)+limb('M115 205 L118 242','#3b4a6b',17);
+  s+=limb(o.pose==='Comemorando'?up(72,-1):down(72,-1),o.skin,13)+limb(o.pose==='Parado'?down(128,1):up(128,1),o.skin,13);
+  s+=path('M72 145 Q100 132 128 145 L134 212 L66 212 Z',o.shirt)+dot(100,85,50,o.skin);
+  if(o.hair==='Curto'||o.hair==='Comprido')s+=path('M50 85 Q46 32 100 33 Q154 32 150 85 Q130 50 100 60 Q70 50 50 85 Z',o.hc);
+  if(o.hair==='Cacheado')s+=[[55,70],[62,48],[82,35],[105,32],[127,39],[141,55],[147,75]].map(p=>dot(...p,16,o.hc)).join('');
+  if(o.hair==='Moicano')s+=path('M84 38 L80 8 L95 22 L103 2 L110 22 L124 10 L116 38 Q100 32 84 38 Z',o.hc);
+  s+=dot(82,85,4,'#1d1938')+dot(118,85,4,'#1d1938');
+  s+=path({Feliz:'M80 105 Q100 126 120 105',Triste:'M82 118 Q100 100 118 118',Bravo:'M85 115 Q100 106 115 115',Surpreso:'M92 112 a8 10 0 1 0 16 0 a8 10 0 1 0 -16 0',Neutro:'M86 112 L114 112'}[o.expr]);
+  if(o.expr==='Bravo')s+=path('M70 70 L92 79 M130 70 L108 79');
+  if(o.expr==='Triste')s+=path('M70 77 L92 69 M130 77 L108 69');
+  if(o.expr==='Surpreso')s+=path('M72 70 Q82 63 92 70 M108 70 Q118 63 128 70');
+  if(o.acc==='Óculos')s+=dot(82,85,13,'none')+dot(118,85,13,'none')+path('M95 85 L105 85');
+  if(o.acc==='Boné')s+=path('M55 58 Q58 20 100 22 Q142 20 145 58 Z',o.shirt)+path('M140 58 L175 62 L140 68 Z',o.shirt);
+  if(o.acc==='Laço')s+=path('M135 45 L118 32 L118 58 Z M135 45 L155 32 L155 58 Z','#ff6fa5')+dot(136,45,6,'#ff6fa5');
+  $('art').innerHTML=s;
+}
+function panel(){
+  $('opts').replaceChildren(...Object.entries(OPT).map(([k,[label,vals]])=>{
+    const box=document.createElement('div'),row=document.createElement('div');box.textContent=label;row.className='row';
+    row.append(...vals.map(v=>{const b=document.createElement('button');
+      if(v[0]==='#'){b.className='sw';b.style.background=v;b.setAttribute('aria-label',label+' '+v)}else{b.className='op';b.textContent=v}
+      b.setAttribute('aria-pressed',look_[k]===v);
+      b.onclick=()=>{look_[k]=v;[...row.children].forEach(c=>c.setAttribute('aria-pressed',c===b));draw(look_);changed()};
+      return b}));
+    box.append(row);return box}));
+}
+function openChar(p){ch=p;cur=null;look_=look(p);carmed=cdirty=false;$('cdel').textContent='Excluir';say('');
+  $('cname').value=p.name;$('cbio').value=look_.bio;panel();draw(look_);$('cstatus').textContent='Salvo na nuvem';show('char');scrollTo(0,0)}
+function csave(){
+  clearTimeout(ct);if(!ch||!cdirty)return queue.then(()=>!cdirty);
+  look_.bio=$('cbio').value;Object.assign(ch,{name:$('cname').value,notes:JSON.stringify(look_),updated:Date.now()});cdirty=false;const snap=pick(ch);
+  return queue=queue.then(async()=>{
+    try{await put([snap],{keepalive:document.hidden});if(!cdirty)$('cstatus').textContent='Salvo na nuvem';return true}
+    catch{cdirty=true;$('cstatus').textContent='NÃO salvo. Confira a internet e não feche o app.';return false}
+  });
+}
+function changed(){cdirty=true;$('cstatus').textContent='Salvando…';clearTimeout(ct);ct=setTimeout(csave,800)}
+const createChar=async d=>{const p=make({name:'Novo personagem',type:'Personagem',notes:'',...d});try{await put([p]);openChar(p)}catch{fail()}};
+$('cname').oninput=$('cbio').oninput=changed;
+$('newc').onclick=()=>createChar();
+$('cback').onclick=async()=>{if(await csave()){ch=null;home()}};
+$('cdup').onclick=async()=>{if(await csave())createChar({name:ch.name+' (cópia)',notes:ch.notes})};
+$('cdel').onclick=async()=>{
+  if(!carmed){carmed=true;$('cdel').textContent='Toque de novo para excluir';return}
+  clearTimeout(ct);cdirty=false;await queue;
+  try{await api('?id=eq.'+ch.id,{method:'DELETE'});ch=null;home()}catch{fail()}
+};
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&ch)csave()});
+addEventListener('online',()=>{if(ch)csave()});
+// atualiza quem já instalou a versão anterior, que guardava o app no celular
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+if(SUPABASE_URL.includes('COLE'))say('Falta preencher o arquivo config.js.');
+else if(ses)home();else show('login');
+</script>
+</body>
+</html>
