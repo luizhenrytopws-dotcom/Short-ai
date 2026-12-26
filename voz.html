@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="pt-BR" translate="no">
+<head>
+<meta charset="utf-8">
+<meta name="google" content="notranslate">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Teste de voz</title>
+<style>
+body{margin:0;padding:16px;background:#15122a;color:#f0efff;font:17px/1.5 system-ui,sans-serif}
+textarea,button,audio{width:100%;box-sizing:border-box;font:inherit;margin:8px 0;border-radius:8px}
+textarea{min-height:110px;padding:10px}
+button{padding:14px;border:0;background:#ffc93c;color:#1d1938;font-weight:700}
+button:disabled{opacity:.5}
+</style>
+</head>
+<body>
+<h1>Teste de voz (Piper)</h1>
+<p>Na primeira vez baixa cerca de 60 MB. Use Wi-Fi.</p>
+<textarea id="t">Era uma vez três amigos que foram brincar no parque.</textarea>
+<button id="go">Gerar voz</button>
+<p id="st" role="status"></p>
+<audio id="au" controls hidden></audio>
+<script type="module">
+const $=id=>document.getElementById(id);
+$('go').onclick=async()=>{
+  const text=$('t').value.trim();
+  if(!text){$('st').textContent='Escreva um texto.';return}
+  $('go').disabled=true;$('au').hidden=true;$('st').textContent='Preparando…';
+  const start=Date.now();
+  try{
+    const tts=await import('https://cdn.jsdelivr.net/npm/@diffusionstudio/vits-web@1.0.3/+esm');
+    const wav=await tts.predict({text,voiceId:'pt_BR-faber-medium'},p=>{
+      $('st').textContent=p.total?'Baixando a voz: '+Math.round(p.loaded*100/p.total)+'%':'Baixando a voz…';
+    });
+    $('au').src=URL.createObjectURL(wav);$('au').hidden=false;
+    $('st').textContent='Pronto em '+Math.round((Date.now()-start)/1000)+' segundos. Toque no play.';
+    $('au').play().catch(()=>{});
+  }catch(e){$('st').textContent='ERRO: '+(e&&e.message||e)}
+  $('go').disabled=false;
+};
+</script>
+</body>
+</html>
